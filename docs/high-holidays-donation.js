@@ -1,146 +1,118 @@
 /*
  * Chabad of Hidden Hills — High Holiday Donation Selector
+ * Loaded site-wide from ChabadOne header code, but activates only when
+ * #hh-partnership exists on the High Holiday reservation page.
  *
- * Purpose:
- * Connect the sponsorship cards on the ChabadOne High Holiday reservation
- * page to ChabadOne's existing "Donation amount" field.
- *
- * This script does not process payments or collect payment information.
- * ChabadOne remains responsible for the payment field, total, submission,
- * receipts, and payment processing.
+ * This script never handles card/payment data. It only writes a selected
+ * sponsorship amount into ChabadOne's existing Donation amount field and
+ * triggers the form's normal input/change events.
  */
 (function () {
     'use strict';
 
-    function findDonationField() {
-        var inputs = document.getElementsByTagName('input');
+    var CARD_CONFIG = [
+        { id: 'hh-card-360', amount: 360, name: 'Community Partner' },
+        { id: 'hh-card-1000', amount: 1000, name: 'Children’s Program Sponsor' },
+        { id: 'hh-card-1800', amount: 1800, name: 'High Holiday Sponsor' },
+        { id: 'hh-card-3600', amount: 3600, name: 'Leadership Sponsor' }
+    ];
+
+    function normalizeText(value) {
+        return String(value || '')
+            .replace(/\u00a0/g, ' ')
+            .replace(/\*/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+    }
+
+    function isUsableAmountInput(input) {
+        if (!input || input.tagName !== 'INPUT') return false;
+
+        var type = (input.type || 'text').toLowerCase();
+        if (['hidden', 'checkbox', 'radio', 'submit', 'button', 'file', 'image', 'password'].indexOf(type) !== -1) {
+            return false;
+        }
+
+        return !input.disabled;
+    }
+
+    function findDonationField(root) {
+        var form = root.closest ? root.closest('form') : null;
+        var scope = form || document;
+        var candidates;
         var i;
 
-        for (i = 0; i < inputs.length; i++) {
-            var id = (inputs[i].id || '').toLowerCase();
-            var name = (inputs[i].name || '').toLowerCase();
-
-            if (
-                (id.indexOf('donation') !== -1 || name.indexOf('donation') !== -1) &&
-                inputs[i].type !== 'hidden' &&
-                inputs[i].type !== 'checkbox' &&
-                inputs[i].type !== 'radio' &&
-                inputs[i].type !== 'submit' &&
-                inputs[i].type !== 'button'
-            ) {
-                return inputs[i];
-            }
-        }
-
-        var elements = document.querySelectorAll('label, div, span, td, th, p');
-
-        for (var j = 0; j < elements.length; j++) {
-            var text = (elements[j].textContent || '')
-                .replace(/\s+/g, ' ')
-                .trim()
-                .toLowerCase();
-
-            if (text !== 'donation amount') {
-                continue;
-            }
-
-            if (elements[j].tagName.toLowerCase() === 'label' && elements[j].htmlFor) {
-                var labelled = document.getElementById(elements[j].htmlFor);
-                if (labelled) {
-                    return labelled;
-                }
-            }
-
-            var container = elements[j];
-
-            for (var level = 0; level < 5 && container; level++) {
-                var nearbyInputs = container.getElementsByTagName('input');
-
-                for (var x = 0; x < nearbyInputs.length; x++) {
-                    if (
-                        nearbyInputs[x].type !== 'hidden' &&
-                        nearbyInputs[x].type !== 'checkbox' &&
-                        nearbyInputs[x].type !== 'radio' &&
-                        nearbyInputs[x].type !== 'submit' &&
-                        nearbyInputs[x].type !== 'button'
-                    ) {
-                        return nearbyInputs[x];
-                    }
-                }
-
-                container = container.parentNode;
-            }
-
-            for (var k = 0; k < inputs.length; k++) {
-                if (
-                    inputs[k].type !== 'hidden' &&
-                    inputs[k].type !== 'checkbox' &&
-                    inputs[k].type !== 'radio' &&
-                    inputs[k].type !== 'submit' &&
-                    inputs[k].type !== 'button'
-                ) {
-                    var position = elements[j].compareDocumentPosition(inputs[k]);
-                    if (position & Node.DOCUMENT_POSITION_FOLLOWING) {
-                        return inputs[k];
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    function fireFormEvents(input) {
-        var eventNames = ['input', 'keyup', 'change', 'blur'];
-
-        for (var i = 0; i < eventNames.length; i++) {
-            try {
-                input.dispatchEvent(new Event(eventNames[i], { bubbles: true }));
-            } catch (e) {
-                try {
-                    var evt = document.createEvent('HTMLEvents');
-                    evt.initEvent(eventNames[i], true, false);
-                    input.dispatchEvent(evt);
-                } catch (ignored) {}
-            }
-        }
-    }
-
-    function clearCardHighlights() {
-        var ids = ['hh-card-360', 'hh-card-1000', 'hh-card-1800', 'hh-card-3600'];
-
-        for (var i = 0; i < ids.length; i++) {
-            var card = document.getElementById(ids[i]);
-            if (card) {
-                card.style.boxShadow = 'none';
-                card.setAttribute('aria-pressed', 'false');
-            }
-        }
-    }
-
-    function showConfirmation(amount, name) {
-        var confirmation = document.getElementById('hh-gift-confirmation');
-        if (!confirmation) return;
-
-        confirmation.style.display = 'block';
-        confirmation.innerHTML =
-            '&#10003; $' + Number(amount).toLocaleString('en-US') + ' ' + name + ' selected';
-    }
-
-    window.hhChooseGift = function (amount, name, card) {
-        var numericAmount = Number(amount);
-        if (!isFinite(numericAmount) || numericAmount <= 0) return;
-
-        var donationField = findDonationField();
-
-        if (!donationField) {
-            window.alert(
-                'Please enter $' + numericAmount.toLocaleString('en-US') +
-                ' in the Donation amount field below.'
+        /* 1. Prefer explicit donation-like ID/name/class. */
+        try {
+            candidates = scope.querySelectorAll(
+                'input[id*="donation" i], input[name*="donation" i], input[class*="donation" i]'
             );
-            return;
+
+            for (i = 0; i < candidates.length; i++) {
+                if (isUsableAmountInput(candidates[i])) return candidates[i];
+            }
+        } catch (ignored) {}
+
+        /* 2. Find the rendered "Donation amount" label and its own form row. */
+        var labels = scope.querySelectorAll(
+            'label, .form-label, .form-label-left, .form-label-top, .form-label-right, th, td, span, div'
+        );
+
+        for (i = 0; i < labels.length; i++) {
+            if (normalizeText(labels[i].textContent) !== 'donation amount') continue;
+
+            if (labels[i].tagName === 'LABEL' && labels[i].htmlFor) {
+                var byFor = document.getElementById(labels[i].htmlFor);
+                if (isUsableAmountInput(byFor)) return byFor;
+            }
+
+            var row = labels[i].closest
+                ? labels[i].closest('.form-line, li.form-line, li, tr, .form-field')
+                : null;
+
+            if (row) {
+                var rowInputs = row.querySelectorAll('input');
+                for (var r = 0; r < rowInputs.length; r++) {
+                    if (isUsableAmountInput(rowInputs[r])) return rowInputs[r];
+                }
+            }
+
+            var container = labels[i];
+            for (var level = 0; level < 4 && container; level++) {
+                var nearby = container.querySelectorAll ? container.querySelectorAll('input') : [];
+                for (var n = 0; n < nearby.length; n++) {
+                    if (isUsableAmountInput(nearby[n])) return nearby[n];
+                }
+                container = container.parentElement;
+            }
         }
 
+        /* 3. Layout fallback: first usable input after the partnership block. */
+        var allInputs = scope.querySelectorAll('input');
+        var best = null;
+        var bestDistance = Infinity;
+        var rootRect = root.getBoundingClientRect();
+
+        for (i = 0; i < allInputs.length; i++) {
+            var input = allInputs[i];
+            if (!isUsableAmountInput(input)) continue;
+            if (root.contains(input)) continue;
+
+            var rect = input.getBoundingClientRect();
+            if (!rect.width || !rect.height) continue;
+
+            var distance = rect.top - rootRect.bottom;
+            if (distance >= -5 && distance < bestDistance) {
+                bestDistance = distance;
+                best = input;
+            }
+        }
+
+        return bestDistance < 300 ? best : null;
+    }
+
+    function setNativeValue(input, value) {
         try {
             var descriptor = Object.getOwnPropertyDescriptor(
                 window.HTMLInputElement.prototype,
@@ -148,46 +120,109 @@
             );
 
             if (descriptor && descriptor.set) {
-                descriptor.set.call(donationField, String(numericAmount));
+                descriptor.set.call(input, String(value));
             } else {
-                donationField.value = String(numericAmount);
+                input.value = String(value);
             }
-        } catch (e) {
-            donationField.value = String(numericAmount);
-        }
-
-        fireFormEvents(donationField);
-        clearCardHighlights();
-
-        if (card) {
-            card.style.boxShadow = 'inset 0 0 0 2px #b78a3b';
-            card.setAttribute('aria-pressed', 'true');
-        }
-
-        showConfirmation(numericAmount, name);
-    };
-
-    function enableKeyboardSelection() {
-        var root = document.getElementById('hh-partnership');
-        if (!root || root.getAttribute('data-hh-keyboard-ready') === '1') return;
-
-        root.setAttribute('data-hh-keyboard-ready', '1');
-        var cards = root.querySelectorAll('[role="button"]');
-
-        for (var i = 0; i < cards.length; i++) {
-            cards[i].setAttribute('aria-pressed', 'false');
-            cards[i].addEventListener('keydown', function (event) {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    this.click();
-                }
-            });
+        } catch (ignored) {
+            input.value = String(value);
         }
     }
 
+    function fireFormEvents(input) {
+        ['input', 'keyup', 'change', 'blur'].forEach(function (eventName) {
+            try {
+                input.dispatchEvent(new Event(eventName, { bubbles: true }));
+            } catch (ignored) {
+                try {
+                    var evt = document.createEvent('HTMLEvents');
+                    evt.initEvent(eventName, true, false);
+                    input.dispatchEvent(evt);
+                } catch (ignoredAgain) {}
+            }
+        });
+    }
+
+    function clearHighlights() {
+        CARD_CONFIG.forEach(function (config) {
+            var card = document.getElementById(config.id);
+            if (!card) return;
+
+            card.style.boxShadow = 'none';
+            card.setAttribute('aria-pressed', 'false');
+        });
+    }
+
+    function showConfirmation(amount, name) {
+        var box = document.getElementById('hh-gift-confirmation');
+        if (!box) return;
+
+        box.style.display = 'block';
+        box.innerHTML =
+            '&#10003; $' +
+            Number(amount).toLocaleString('en-US') +
+            ' ' +
+            name +
+            ' selected';
+    }
+
+    function selectGift(root, config, card) {
+        try {
+            var donationField = findDonationField(root);
+            if (!donationField) return;
+
+            setNativeValue(donationField, config.amount);
+            fireFormEvents(donationField);
+            clearHighlights();
+
+            card.style.boxShadow = 'inset 0 0 0 2px #b78a3b';
+            card.setAttribute('aria-pressed', 'true');
+            showConfirmation(config.amount, config.name);
+        } catch (ignored) {
+            /* Fail silently so the ChabadOne form itself can never be broken. */
+        }
+    }
+
+    function bindCards() {
+        var root = document.getElementById('hh-partnership');
+        if (!root || root.getAttribute('data-hh-bound') === '1') return;
+
+        var foundCard = false;
+
+        CARD_CONFIG.forEach(function (config) {
+            var card = document.getElementById(config.id);
+            if (!card) return;
+
+            foundCard = true;
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-pressed', 'false');
+            card.style.cursor = 'pointer';
+
+            card.addEventListener('click', function () {
+                selectGift(root, config, card);
+            });
+
+            card.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    selectGift(root, config, card);
+                }
+            });
+        });
+
+        if (foundCard) root.setAttribute('data-hh-bound', '1');
+    }
+
+    function start() {
+        try {
+            bindCards();
+        } catch (ignored) {}
+    }
+
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', enableKeyboardSelection);
+        document.addEventListener('DOMContentLoaded', start);
     } else {
-        enableKeyboardSelection();
+        start();
     }
 })();
